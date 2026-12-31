@@ -28,8 +28,89 @@
     } catch (e) { /* fall through */ }
     return fresh();
   }
-  function save() {
+  function save(fromSync) {
+    if (!fromSync) state.upd = Date.now();
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast('Could not save. Storage may be full or blocked.'); }
+    if (!fromSync) queuePush();
+  }
+
+  /* ---------- cloud sync (Supabase). The key below is a public publishable key: row-level security
+     lets only the signed-in owner read or write their own row. ---------- */
+  var SB_URL = 'https://qlmivsfakdkdrqejylbr.supabase.co';
+  var SB_KEY = 'sb_publishable_fEKYIZGzD9X91xB61299Kg_gEft6Zw9';
+  var AUTH_KEY = 'aigov27auth';
+  var sync = { msg: '', busy: false };
+  var pushTimer = null;
+
+  function getAuth() { try { return JSON.parse(localStorage.getItem(AUTH_KEY)); } catch (e) { return null; } }
+  function setAuth(a) { try { if (a) localStorage.setItem(AUTH_KEY, JSON.stringify(a)); else localStorage.removeItem(AUTH_KEY); } catch (e) { /* ignore */ } }
+  function sbFetch(path, opts, token) {
+    opts = opts || {};
+    opts.headers = Object.assign({ apikey: SB_KEY, 'Content-Type': 'application/json' }, opts.headers || {});
+    if (token) opts.headers.Authorization = 'Bearer ' + token;
+    return fetch(SB_URL + path, opts);
+  }
+  function takeSession(j) {
+    if (!j || !j.access_token) return false;
+    setAuth({ access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000 - 60000, email: (j.user && j.user.email) || (getAuth() || {}).email, uid: (j.user && j.user.id) || (getAuth() || {}).uid });
+    return true;
+  }
+  function token() {
+    var a = getAuth();
+    if (!a) return Promise.resolve(null);
+    if (Date.now() < a.exp) return Promise.resolve(a.access);
+    return sbFetch('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: a.refresh }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (takeSession(j)) return j.access_token; setAuth(null); sync.msg = 'Signed out. Sign in again to sync.'; return null; })
+      .catch(function () { return null; });
+  }
+  function queuePush() {
+    if (!getAuth()) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(push, 2000);
+  }
+  function push() {
+    return token().then(function (t) {
+      if (!t) return;
+      var a = getAuth();
+      return sbFetch('/rest/v1/study_state?on_conflict=user_id', {
+        method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({ user_id: a.uid, state: state, updated_at: new Date().toISOString() })
+      }, t).then(function (r) {
+        sync.msg = r.ok ? 'Synced ' + new Date().toLocaleTimeString() : 'Sync failed (' + r.status + '). Will retry.';
+        updateSyncLine();
+      });
+    }).catch(function () { sync.msg = 'Offline. Will sync later.'; updateSyncLine(); });
+  }
+  function pull() {
+    return token().then(function (t) {
+      if (!t) return;
+      return sbFetch('/rest/v1/study_state?select=state', {}, t).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); }).then(function (rows) {
+        var remote = rows && rows[0] && rows[0].state;
+        if (remote && remote.v === 1 && (remote.upd || 0) > (state.upd || 0)) {
+          var f = fresh(); for (var k in f) if (!(k in remote)) remote[k] = f[k];
+          var keepTimer = state.timer; state = remote; state.timer = keepTimer;
+          save(true); render();
+          sync.msg = 'Loaded newer data from the cloud.';
+        } else if (!remote || (state.upd || 0) > (remote.upd || 0)) {
+          return push();
+        } else { sync.msg = 'Synced ' + new Date().toLocaleTimeString(); }
+        updateSyncLine();
+      });
+    }).catch(function () { sync.msg = 'Offline. Will sync later.'; updateSyncLine(); });
+  }
+  function updateSyncLine() { var el = document.getElementById('syncline'); if (el) el.textContent = sync.msg; }
+  function authCall(kind, email, pw) {
+    var path = kind === 'up' ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password';
+    sync.msg = 'Working...'; updateSyncLine();
+    return sbFetch(path, { method: 'POST', body: JSON.stringify({ email: email, password: pw }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (x) {
+        if (x.ok && takeSession(x.j)) { sync.msg = 'Signed in.'; render(); return pull(); }
+        if (x.ok && kind === 'up') { sync.msg = 'Account created. Check your email to confirm it, then sign in.'; }
+        else { sync.msg = (x.j && (x.j.msg || x.j.error_description || x.j.message)) || 'Could not sign in.'; }
+        updateSyncLine();
+      }).catch(function () { sync.msg = 'No connection.'; updateSyncLine(); });
   }
 
   /* ---------- dates (all math in whole days, no DST drift) ---------- */
@@ -200,7 +281,11 @@
   }
 
   function viewMore() {
-    return '<div class="card"><div class="label">Plan start date (week 1 begins here)</div><input type="date" data-act="start" value="' + esc(state.start) + '">' +
+    var a = getAuth();
+    var syncCard = '<div class="card"><div class="label">Cloud sync</div>' + (a
+      ? '<div class="sub">Signed in as ' + esc(a.email || 'you') + '. Your logs sync to your private cloud row so your coach can check progress.</div><div class="sub" id="syncline">' + esc(sync.msg) + '</div><div class="btns"><button data-act="syncnow">Sync now</button><button class="ghost" data-act="signout">Sign out</button></div>'
+      : '<div class="sub">Sign in to back up your logs and let Claude check your progress. Only you can read your data.</div><input type="email" id="em" placeholder="Email" autocomplete="username"><input type="password" id="pw" placeholder="Password (8+ characters)" autocomplete="current-password" style="margin-top:8px"><div class="sub" id="syncline">' + esc(sync.msg) + '</div><div class="btns"><button data-act="signin">Sign in</button><button class="ghost" data-act="signup">Create account</button></div>') + '</div>';
+    return syncCard + '<div class="card"><div class="label">Plan start date (week 1 begins here)</div><input type="date" data-act="start" value="' + esc(state.start) + '">' +
       '<div class="label sp">Daily minimum (minutes) before games or scrolling</div><input type="number" min="10" max="480" step="5" data-act="minday" value="' + state.minDay + '"></div>' +
       '<div class="card"><div class="label">Back up your data</div><div class="sub">Everything is stored on this device only. Export now and then.</div>' +
       '<div class="btns"><button data-act="export">Download backup</button><button class="ghost" data-act="copy">Copy backup</button></div>' +
@@ -258,6 +343,13 @@
     else if (a === 'wk') { viewWeek = Math.min(52, Math.max(1, viewWeek + (+el.dataset.d))); render(); }
     else if (a === 'open') { viewWeek = +el.dataset.w; tab = 'week'; render(); window.scrollTo(0, 0); }
     else if (a === 'export') { doExport(); }
+    else if (a === 'signin' || a === 'signup') {
+      var em = document.getElementById('em').value.trim(), pw = document.getElementById('pw').value;
+      if (!em || pw.length < 8) { sync.msg = 'Enter an email and a password of 8+ characters.'; updateSyncLine(); }
+      else authCall(a === 'signup' ? 'up' : 'in', em, pw);
+    }
+    else if (a === 'signout') { setAuth(null); sync.msg = ''; render(); }
+    else if (a === 'syncnow') { sync.msg = 'Syncing...'; updateSyncLine(); pull(); }
     else if (a === 'copy') { doCopy(); }
     else if (a === 'reset') {
       if (confirm('Erase every log, status and note on this device?') && confirm('Really erase everything? This cannot be undone.')) { state = fresh(); save(); render(); toast('All data erased.'); }
@@ -278,7 +370,7 @@
     if (el.dataset && el.dataset.act === 'note') { state.notes[el.dataset.w] = el.value; save(); }
   });
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) { checkTimer(); render(); }
+    if (!document.hidden) { checkTimer(); render(); pull(); }
   });
   setInterval(function () {
     if (checkTimer()) return;
@@ -292,4 +384,5 @@
 
   checkTimer();
   render();
+  pull();
 })();
