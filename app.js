@@ -205,7 +205,7 @@
       '<div class="card"><div class="label">Back up your data</div><div class="sub">Everything is stored on this device only. Export now and then.</div>' +
       '<div class="btns"><button data-act="export">Download backup</button><button class="ghost" data-act="copy">Copy backup</button></div>' +
       '<div class="label sp">Restore from a backup file</div><input type="file" accept=".json,application/json" data-act="import"></div>' +
-      '<div class="card"><div class="label">Be honest about what this app can do</div><div class="sub">It cannot block other apps. Pair it with your phone\'s own limits: Screen Time (iPhone) or Digital Wellbeing (Android). Set a game-app limit and a Focus mode for your study blocks, and put the games off your home screen.</div></div>' +
+      '<div class="card"><div class="label">What this app cannot do</div><div class="sub">It cannot block other apps. Pair it with your phone\'s own limits: Screen Time (iPhone) or Digital Wellbeing (Android). Set a game-app limit and a Focus mode for your study blocks, and put the games off your home screen.</div></div>' +
       '<div class="card"><button class="danger" data-act="reset">Erase all data</button></div>';
   }
 
