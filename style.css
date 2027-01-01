@@ -40,3 +40,11 @@ input[type=date],input[type=number],textarea,input[type=file]{width:100%;backgro
 #tabs button.on{color:var(--acc);font-weight:700}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(72px + env(safe-area-inset-bottom));background:var(--ink);color:var(--bg);padding:12px 14px;border-radius:12px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:5}
 #toast.show{opacity:1;pointer-events:auto}#toast button{background:none;color:var(--bg);text-decoration:underline;padding:0 6px;min-height:0;border:0}
+
+#tabs button{font-size:13px;padding:8px 2px}
+select.wide{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin:4px 0 8px}
+.two{display:flex;gap:8px}.two input{flex:1}
+input[type=email],input[type=password]{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
+.sec{border-top:1px solid var(--line);padding:8px 0}.sec summary{cursor:pointer;min-height:36px}.sec small{color:var(--mut)}
+.chk{display:flex;gap:10px;align-items:flex-start;padding:6px 0;font-size:15px}.chk input{width:22px;height:22px;accent-color:var(--acc);flex:none}
+a{color:var(--acc)}

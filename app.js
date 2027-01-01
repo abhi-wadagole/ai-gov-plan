@@ -6,7 +6,7 @@
   var STATUS = ['Not started', 'In progress', 'Done', 'Skipped'];
   var STATUS_CLS = ['ns', 'ip', 'dn', 'sk'];
   var DN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  var PLAN = window.PLAN, PHASES = window.PHASES, MILES = window.MILESTONES, RHYTHM = window.RHYTHM;
+  var AIGP = window.AIGP, PLAN = window.PLAN, PHASES = window.PHASES, MILES = window.MILESTONES, RHYTHM = window.RHYTHM;
 
   var state = load();
   var tab = 'today';
@@ -15,7 +15,7 @@
 
   /* ---------- state ---------- */
   function fresh() {
-    return { v: 1, start: '2027-01-04', minDay: 60, logs: {}, hist: [], status: {}, miles: {}, notes: {}, timer: null };
+    return { v: 1, start: '2027-01-04', minDay: 60, logs: {}, hist: [], status: {}, miles: {}, notes: {}, timer: null, chk: {}, quiz: [], examDate: '2027-03-12' };
   }
   function load() {
     try {
@@ -268,6 +268,75 @@
     return h;
   }
 
+
+  /* ---------- AIGP readiness ---------- */
+  function attempts(sec) { return state.quiz.filter(function (q) { return q.sec === sec; }); }
+  function pctOf(q) { return Math.round(q.c / q.n * 100); }
+  function gateInfo(d) {
+    var a = attempts(d.id), last = a[a.length - 1];
+    if (!last) return { cls: 'ns', txt: 'Not taken', pass: false, flag: false };
+    var p = pctOf(last);
+    if (p >= AIGP.gate) return { cls: 'dn', txt: 'Passed ' + p + '%', pass: true, flag: false };
+    if (a.length >= 3) return { cls: 'sk', txt: 'Flagged ' + p + '% (revisit in Week 9)', pass: false, flag: true };
+    return { cls: 'ip', txt: 'Repair: ' + p + '%, retake (attempt ' + (a.length + 1) + ')', pass: false, flag: false };
+  }
+  function mockInfo(id) {
+    var a = attempts(id), last = a[a.length - 1];
+    if (!last) return { txt: 'Not taken', cls: 'ns', pass: false };
+    var p = pctOf(last);
+    return { txt: p + '%', cls: p >= AIGP.mock ? 'dn' : 'ip', pass: p >= AIGP.mock };
+  }
+  function verdict() {
+    var gp = 0, gf = 0;
+    AIGP.domains.forEach(function (d) { var g = gateInfo(d); if (g.pass) gp++; if (g.flag) gf++; });
+    var ma = mockInfo('MockA'), mo = mockInfo('MockIAPP');
+    var ok = (gp + gf === 4) && gf <= 1 && ma.pass && mo.pass;
+    var left = [];
+    if (gp + gf < 4) left.push((4 - gp - gf) + ' gate(s) not passed');
+    if (gf > 1) left.push('more than one flagged domain');
+    if (!ma.pass) left.push('Mock A at ' + AIGP.mock + '%+');
+    if (!mo.pass) left.push('official practice exam at ' + AIGP.mock + '%+');
+    return { ok: ok, gp: gp, gf: gf, left: left };
+  }
+
+  function viewAigp() {
+    var days = dnum(state.examDate) - dnum(today()), v = verdict();
+    var h = '<div class="card ' + (v.ok ? 'ok' : '') + '"><div class="label">AIGP exam</div><b>' + nice(state.examDate) + ' · ' + (days > 0 ? days + ' days away' : (days === 0 ? 'today' : 'date passed')) + '</b>' +
+      '<div class="sub">' + AIGP.exam.q + ' questions (' + AIGP.exam.scored + ' scored), 3 hours, pass = ' + AIGP.exam.pass + '.</div>' +
+      '<div class="sub"><b>Readiness:</b> ' + (v.ok ? 'GO. All gates and both mocks are clear.' : 'Not yet. Still needed: ' + v.left.join('; ') + '.') + '</div></div>';
+    h += '<div class="card"><div class="label">The rules</div><div class="sub">1. Finish a section\'s reading and flashcards, then take a timed quiz on it (20 to 25 questions for a domain gate).<br>2. Score ' + AIGP.gate + '% or better to move on.<br>3. Below ' + AIGP.gate + '%: re-read the BoK lines you missed, make flashcards from every miss, retake a fresh set within 3 days.<br>4. Failed 3 times: flag it, move on, and it gets priority in Week 9. Do not stall.<br>5. Mocks (Week 9) need ' + AIGP.mock + '% or better. Your score is scaled, so treat the percentage as a cautious proxy.</div></div>';
+    AIGP.domains.forEach(function (d) {
+      var g = gateInfo(d), a = attempts(d.id);
+      h += '<div class="card"><div class="row"><div><div class="label">Domain ' + d.id + ' · ' + d.qs + ' questions · ' + d.week + '</div><b>' + esc(d.name) + '</b></div><span class="chip ' + g.cls + '">' + esc(g.txt) + '</span></div>';
+      d.sec.forEach(function (sc) {
+        var done = sc.c.filter(function (_, i) { return state.chk[sc.id + '.' + i]; }).length;
+        h += '<details class="sec"><summary><b>' + sc.id + '</b> ' + esc(sc.name) + ' <small>(' + sc.qs + ' q, week ' + sc.wk + ', ' + done + '/' + sc.c.length + ')</small></summary>';
+        sc.c.forEach(function (c, i) {
+          var k = sc.id + '.' + i;
+          h += '<label class="chk"><input type="checkbox" data-act="chk" data-k="' + k + '"' + (state.chk[k] ? ' checked' : '') + '><span>' + esc(c) + '</span></label>';
+        });
+        h += '</details>';
+      });
+      h += '<div class="sub">Quiz log: ' + (a.length ? a.map(function (q) { return nice(q.d) + ' ' + q.c + '/' + q.n; }).join(' · ') : 'none yet') + '</div></div>';
+    });
+    var ma = mockInfo('MockA'), mo = mockInfo('MockIAPP');
+    h += '<div class="card"><div class="label">Mock exams (Week 9)</div>' +
+      '<div class="row sp2"><span>Mock A, third-party, 100 q, timed</span><span class="chip ' + ma.cls + '">' + esc(ma.txt) + '</span></div>' +
+      '<div class="row sp2"><span>Official IAPP practice exam, timed, once</span><span class="chip ' + mo.cls + '">' + esc(mo.txt) + '</span></div></div>';
+    var opts = ['I', 'II', 'III', 'IV', 'Mix', 'Diag', 'MockA', 'MockIAPP'].map(function (x) {
+      var lab = { Mix: 'Mixed review', Diag: 'Baseline diagnostic', MockA: 'Mock A', MockIAPP: 'Official IAPP practice exam' }[x] || 'Domain ' + x + ' gate quiz';
+      return '<option value="' + x + '">' + lab + '</option>';
+    }).join('');
+    h += '<div class="card"><div class="label">Log a quiz or mock</div><select id="qsec" class="wide">' + opts + '</select>' +
+      '<div class="two"><input type="number" id="qc" min="0" placeholder="Correct"><input type="number" id="qn" min="1" placeholder="Out of"></div>' +
+      '<div class="btns"><button data-act="quiz">Save score</button><button class="ghost" data-act="quizundo">Undo last</button></div></div>';
+    h += '<div class="card"><div class="label">Question sources</div>' + AIGP.banks.map(function (b) {
+      return '<div class="sp2">' + (b.u ? '<a href="' + esc(b.u) + '" target="_blank" rel="noopener"><b>' + esc(b.n) + '</b></a>' : '<b>' + esc(b.n) + '</b>') + '<div class="sub">' + esc(b.u2) + '</div></div>';
+    }).join('') + '<div class="sub">Avoid "exam dump" sites that sell leaked real questions. They are unreliable and can breach exam rules.</div></div>';
+    h += '<div class="card"><div class="label">Exam date</div><input type="date" data-act="examdate" value="' + esc(state.examDate) + '"></div>';
+    return h;
+  }
+
   function viewGoals() {
     var t = today(), done = 0;
     MILES.forEach(function (m, i) { if (state.miles[i]) done++; });
@@ -296,7 +365,7 @@
 
   function render() {
     var v = document.getElementById('view');
-    var html = { today: viewToday, week: viewWeekTab, plan: viewPlan, goals: viewGoals, more: viewMore }[tab]();
+    var html = { today: viewToday, week: viewWeekTab, aigp: viewAigp, plan: viewPlan, goals: viewGoals, more: viewMore }[tab]();
     v.innerHTML = html;
     var btns = document.querySelectorAll('#tabs button');
     for (var i = 0; i < btns.length; i++) btns[i].classList.toggle('on', btns[i].dataset.t === tab);
@@ -342,6 +411,12 @@
     else if (a === 'cancel') { cancelTimer(); }
     else if (a === 'wk') { viewWeek = Math.min(52, Math.max(1, viewWeek + (+el.dataset.d))); render(); }
     else if (a === 'open') { viewWeek = +el.dataset.w; tab = 'week'; render(); window.scrollTo(0, 0); }
+    else if (a === 'quiz') {
+      var sec = document.getElementById('qsec').value, c = +document.getElementById('qc').value, n = +document.getElementById('qn').value;
+      if (!(n >= 1) || c < 0 || c > n || Math.round(c) !== c || Math.round(n) !== n) { toast('Enter whole numbers, with correct no more than total.'); }
+      else { state.quiz.push({ sec: sec, d: today(), c: c, n: n }); save(); toast('Saved ' + c + '/' + n + ' (' + Math.round(c / n * 100) + '%).'); render(); }
+    }
+    else if (a === 'quizundo') { if (state.quiz.pop()) { save(); render(); toast('Removed the last score.'); } else toast('Nothing to undo.'); }
     else if (a === 'export') { doExport(); }
     else if (a === 'signin' || a === 'signup') {
       var em = document.getElementById('em').value.trim(), pw = document.getElementById('pw').value;
@@ -361,6 +436,8 @@
     var a = el.dataset.act;
     if (a === 'status') { state.status[el.dataset.w] = +el.value; save(); render(); }
     else if (a === 'mile') { if (el.checked) state.miles[el.dataset.i] = true; else delete state.miles[el.dataset.i]; save(); render(); }
+    else if (a === 'chk') { if (el.checked) state.chk[el.dataset.k] = true; else delete state.chk[el.dataset.k]; save(); render(); }
+    else if (a === 'examdate') { if (/^\d{4}-\d{2}-\d{2}$/.test(el.value)) { state.examDate = el.value; save(); render(); } }
     else if (a === 'start') { if (/^\d{4}-\d{2}-\d{2}$/.test(el.value)) { state.start = el.value; save(); toast('Start date updated.'); } }
     else if (a === 'minday') { var v = Math.round(+el.value); if (v >= 10 && v <= 480) { state.minDay = v; save(); toast('Daily minimum set to ' + v + ' min.'); } }
     else if (a === 'import') { doImport(el.files && el.files[0]); el.value = ''; }
